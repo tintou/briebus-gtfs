@@ -1,0 +1,65 @@
+name: Publish GTFS
+
+on:
+  schedule:
+    - cron: "0 5 1 * *" # le 1er de chaque mois
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install osmium-tool and Prism
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y osmium-tool
+          pip install "git+https://github.com/Jungle-Bus/prism"
+
+      - name: Fetch fresh OSM data and run Prism
+        run: python fetch_osm.py
+
+      - name: Build GTFS
+        run: |
+          export FEED_VERSION=$(date -u +%Y%m%d)
+          python build_gtfs.py
+          python - <<'EOF'
+          import os, zipfile
+          with zipfile.ZipFile("briebus_gtfs.zip", "w", zipfile.ZIP_DEFLATED) as z:
+              for n in sorted(os.listdir("gtfs")):
+                  z.write(os.path.join("gtfs", n), n)
+          EOF
+
+      - name: Prepare site
+        run: |
+          mkdir site
+          cp briebus_gtfs.zip site/
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
